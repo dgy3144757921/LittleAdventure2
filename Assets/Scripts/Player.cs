@@ -5,7 +5,7 @@ using UnityEngine;
 public class Player : MonoBehaviour
 {
     public static Player Instance;//创建单例
-    public Rigidbody rb;
+    public CharacterController controller;//角色控制器，负责碰撞与位移
     public Animator animator;
     public BoxCollider attackBox;//攻击触发器
     private float eps = 1e-6f;//浮点数判断阈值
@@ -20,9 +20,8 @@ public class Player : MonoBehaviour
     public bool canMove = true;//是否可以移动（受击或死亡无法移动）
 
     //翻滚
+    public bool rollInput = false;//本帧是否按下了翻滚键，由当前状态决定要不要进入翻滚
     public bool canRoll = true;//是否可以翻滚
-    public bool isRolling = false;//是否正在翻滚
-    public float rollingTimer = 0;//翻滚计时器
     public float rollingTime = 0.4f;//一次翻滚动画的持续时间
     public float rollCollingTimer = 0;//翻滚冷却计时器
     public float rollCollingTime = 1f;//冷却时间
@@ -39,8 +38,8 @@ public class Player : MonoBehaviour
     public bool isDead = false;
 
     //下落
-    public bool isGrounded = true;
-    public float gravity = -3.5f;
+    public float gravity = -3.5f;//下落速度（负值表示向下）
+    private float verticalVelocity;//垂直方向速度，贴地判定和下落都在 Player.Move 里处理
 
     //攻击
     public float attackPower = 30f;//攻击力
@@ -53,22 +52,30 @@ public class Player : MonoBehaviour
     private Coroutine hitWindowRoutine;    // 当前窗口的协程句柄
     private readonly HashSet<EnemyBase> hitTargetsThisSwing = new HashSet<EnemyBase>();
 
+    //状态机
+    public StateMachine StateMachine { get; private set; }
+    public PlayerIdleState IdleState { get; private set; }
+    public PlayerRunState RunState { get; private set; }
+    public PlayerRollState RollState { get; private set; }
+
 
     private void Awake()
     {
         Instance = this;
-        rb = GetComponent<Rigidbody>();
+        controller = GetComponent<CharacterController>();
         animator = GetComponent<Animator>();
-        rb.freezeRotation = true;
-        rb.useGravity = false;
         attackBox = GetComponentInChildren<BoxCollider>();
         attackBox.enabled = false;
+        StateMachine = new StateMachine(this);
+        IdleState = new PlayerIdleState(this,StateMachine);
+        RunState = new PlayerRunState(this, StateMachine);
+        RollState = new PlayerRollState(this, StateMachine);
     }
 
     // Start is called before the first frame update
     void Start()
     {
-        
+        StateMachine.ChangeState(IdleState);
     }
 
     // Update is called once per frame
@@ -89,24 +96,13 @@ public class Player : MonoBehaviour
         {
             isMove = false;
         }
-        animator.SetBool("IsMove", isMove);//将 isMove 传入动画控制器里对应bool值
+        //isMove 只是对输入结果的记录，给状态机和脚步特效使用
+        //动画机里的 IsMove 参数、角色转向和移动，都交给 Idle / Run 状态机处理
 
         inputDirection = Quaternion.Euler(0, -45f, 0) * inputDirection;//方向向量y轴转 -45 度，与游戏角色正方向保持一致
 
-        //角色转向 
-        if (inputDirection != Vector3.zero && canMove)
-        {
-            Quaternion targetRot = Quaternion.LookRotation(inputDirection);
-            transform.rotation = Quaternion.RotateTowards(transform.rotation, targetRot, rotateSpeed * Time.deltaTime);
-        }
-
         //监听空格键
-        if(Input.GetKeyDown(KeyCode.Space) && canRoll && canMove)//当空格按下且可以翻滚，开始翻滚
-        {
-            isRolling = true;
-            canRoll = false;
-            animator.SetTrigger("Roll");//动画控制器触发动画
-        }
+        rollInput = Input.GetKeyDown(KeyCode.Space);
 
         //监听鼠标左键
         if(Input.GetMouseButtonDown(0))
@@ -114,18 +110,7 @@ public class Player : MonoBehaviour
             animator.SetTrigger("Attack");
         }
 
-        //判断是否正在翻滚
-        if (isRolling)
-        {
-            rollingTimer += Time.deltaTime;
-            if(rollingTimer > rollingTime + eps)
-            {
-                isRolling = false;
-                rollingTimer = 0;//重置计时器
-            } 
-        }
-
-        //判断是否可以翻滚
+        //翻滚冷却计时
         if (!canRoll)
         {
             rollCollingTimer += Time.deltaTime;
@@ -153,36 +138,20 @@ public class Player : MonoBehaviour
         {
             canMove = false;
         }
+
+        //更新状态机
+        StateMachine.Update();//状态内部做切换判断，并通过 Player.Move 处理位移
     }
 
-    private void FixedUpdate()
+    //角色位移：direction 为水平方向（已归一化），speed 为水平速度
+    //重力和水平位移合并成一次 Move，一帧只调用一次
+    public void Move(Vector3 direction, float speed)
     {
-        //下落
-        if (!isGrounded)
-        {
-            transform.Translate(0, gravity * Time.fixedDeltaTime, 0);
-        }
+        //贴地时给一个向下的常量速度-2f，保证 isGrounded 在斜坡和台阶上保持稳定
+        verticalVelocity = controller.isGrounded ? -2f : gravity;
 
-        //判断能否移动
-        if (!canMove)
-        {
-            rb.velocity = Vector3.zero;
-            rb.constraints = RigidbodyConstraints.FreezeAll;
-        }
-        else
-        {
-            rb.constraints = RigidbodyConstraints.FreezeRotation;
-        }
-
-        //翻滚
-        if (isRolling)
-        {
-            rb.velocity = transform.forward * rollSpeed;
-            return;//退出FixedUpdate，不执行后续移动部分（即翻滚过程中不能通过WASD控制移动）
-        }
-
-        //移动
-        rb.velocity = inputDirection * moveSpeed;
+        Vector3 motion = direction * speed * Time.deltaTime + Vector3.up * verticalVelocity * Time.deltaTime;
+        controller.Move(motion);
     }
 
     //受伤
@@ -211,31 +180,6 @@ public class Player : MonoBehaviour
         isDead = true;
         animator.SetTrigger("Dead");
         GameManager.Instance.GameOver();
-    }
-
-    //碰撞
-    private void OnCollisionEnter(Collision collision)
-    {
-        if (collision.collider.CompareTag("Floor"))
-        {
-            isGrounded = true;
-        }
-    }
-
-    private void OnCollisionExit(Collision collision)
-    {
-        if (collision.collider.CompareTag("Floor"))
-        {
-            isGrounded = false;
-        }
-    }
-
-    private void OnCollisionStay(Collision collision)
-    {
-        if (collision.collider.CompareTag("Floor"))
-        {
-            isGrounded = true;
-        }
     }
 
     //动画事件：特效生效开始
@@ -294,30 +238,5 @@ public class Player : MonoBehaviour
             target.Hurt(attackPower, target.enemyValue);
         }
     }
-    ////激活攻击触发器（动画事件：命中帧）
-    //public void OpenAttackTrigger()
-    //{
-    //    Vector3 center = attackBox.transform.TransformPoint(attackBox.center);
-    //    Vector3 halfExtents = Vector3.Scale(attackBox.size, attackBox.transform.lossyScale) * 0.5f;
-
-    //    Collider[] hits = Physics.OverlapBox(center, halfExtents, attackBox.transform.rotation);
-
-    //    HashSet<EnemyBase> hitTargets = new HashSet<EnemyBase>();//同一刀对同一敌人只结算一次
-    //    foreach (Collider hit in hits)
-    //    {
-    //        if (!hit.CompareTag("Enemy")) continue;
-
-    //        EnemyBase target = hit.GetComponent<EnemyBase>();
-    //        if (target == null) continue;
-    //        if (!hitTargets.Add(target)) continue;
-
-    //        target.Hurt(attackPower, target.enemyValue);
-    //    }
-    //}
-
-    ////关闭攻击触发器（一次性检测不需要，保留空实现让旧事件不报错）
-    //public void CloseAttackTrigger()
-    //{
-
-    //}
+   
 }
