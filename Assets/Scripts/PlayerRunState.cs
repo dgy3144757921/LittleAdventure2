@@ -17,15 +17,29 @@ public class PlayerRunState : StateBase
 
     public override void OnUpdate()
     {
-        //按下翻滚键且可以翻滚时，优先进入翻滚状态
-        if (Player.rollInput && Player.canRoll && Player.canMove)
+        //外部触发Player.Hurt ——> Player.isHurt,进入受伤状态
+        if (Player.isHurt)
+        {
+            StateMachine.ChangeState(Player.HurtState);
+            return;
+        }
+
+        //检测到攻击键输入，进入攻击状态
+        if (Player.attackInput)
+        {
+            StateMachine.ChangeState(Player.AttackState);
+            return;
+        }
+
+        //按下翻滚键且可以翻滚时，进入翻滚状态
+        if (Player.rollInput && Player.canRoll)
         {
             StateMachine.ChangeState(Player.RollState);
             return;
         }
 
-        //输入消失、或处于不能移动的状态（受击、死亡）时，回到待机
-        if (!Player.isMove || !Player.canMove)
+        //Player没有移动，回到待机
+        if (!Player.isMove)
         {
             StateMachine.ChangeState(Player.IdleState);
             return;
@@ -35,7 +49,7 @@ public class PlayerRunState : StateBase
         Quaternion targetRot = Quaternion.LookRotation(Player.inputDirection);
         Player.transform.rotation = Quaternion.RotateTowards(Player.transform.rotation, targetRot, Player.rotateSpeed * Time.deltaTime);
 
-        //移动：沿输入方向推动角色控制器（原本写在 Player.FixedUpdate 里）
+        //移动：沿输入方向推动角色控制器
         Player.Move(Player.inputDirection, Player.moveSpeed);
     }
 

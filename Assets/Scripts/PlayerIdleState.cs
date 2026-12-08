@@ -17,21 +17,33 @@ public class PlayerIdleState : StateBase
 
     public override void OnUpdate()
     {
-        //按下翻滚键且可以翻滚时，优先进入翻滚状态
-        if (Player.rollInput && Player.canRoll && Player.canMove)
+        //外部触发Player.Hurt ——> Player.isHurt,进入受伤状态
+        if (Player.isHurt)
+        {
+            StateMachine.ChangeState(Player.HurtState);
+            return;
+        }
+
+        //检测到攻击键输入，进入攻击状态
+        if (Player.attackInput)
+        {
+            StateMachine.ChangeState(Player.AttackState);
+            return;
+        }
+
+        //按下翻滚键且可以翻滚时，进入翻滚状态
+        if (Player.rollInput && Player.canRoll)
         {
             StateMachine.ChangeState(Player.RollState);
             return;
         }
 
-        //有移动输入且当前允许移动时，切换到跑步状态
-        if (Player.isMove && Player.canMove)
+        //有移动输入时，切换到跑步状态
+        if (Player.isMove)
         {
             StateMachine.ChangeState(Player.RunState);
             return;
         }
-
-        //TODO: 翻滚、受伤、死亡各自做成状态后，在这里补充对应的切换条件
 
         //待机：水平方向不动，只处理重力（CharacterController 没有惯性，不会滑步）
         Player.Move(Vector3.zero, 0f);
